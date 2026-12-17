@@ -231,7 +231,8 @@ class Window(QMainWindow):
         self.settings.setValue("recursive", self.recursive.isChecked())
         groups = rm.group_files(rm.collect(self.sources, self.recursive.isChecked()))
         self.items = [{"primary": p, "members": m, "stem": None, "raw": "", "jpeg": None,
-                       "state": "waiting", "error": ""} for p, m in groups]
+                       "state": "waiting", "error": "", "locked": bool(rm.locked_members(m))}
+                      for p, m in groups]
         self._updating = True
         self.table.setRowCount(len(self.items))
         for row, it in enumerate(self.items):
@@ -270,8 +271,9 @@ class Window(QMainWindow):
         labels = {"waiting": "Waiting", "working": "Describing…", "ready": "Ready",
                   "same": "Already named", "failed": "Failed", "renamed": "✓ Renamed"}
         st = self.table.item(row, COL_STATUS)
-        st.setText(labels[it["state"]])
-        st.setToolTip(it["error"])
+        st.setText(labels[it["state"]] + ("  🔒" if it.get("locked") else ""))
+        st.setToolTip(it["error"] or ("Locked in Finder. It can still be renamed and stays locked."
+                                      if it.get("locked") else ""))
         if it["jpeg"]:
             img = QImage.fromData(it["jpeg"])
             self.table.item(row, COL_CHECK).setIcon(QIcon(QPixmap.fromImage(img).scaled(
@@ -418,12 +420,27 @@ class Window(QMainWindow):
         rows = self.checked_rows()
         if not rows:
             return
+        locked = [r for r in rows if rm.locked_members(self.items[r]["members"])]
+        allow_locked = False
+        if locked:
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Question)
+            box.setWindowTitle("Locked files")
+            box.setText(f"{len(locked)} of the selected items are locked in Finder.")
+            box.setInformativeText("Rename them anyway? They'll stay locked under the new name.")
+            yes = box.addButton("Rename Them Too", QMessageBox.AcceptRole)
+            box.addButton("Skip Locked Files", QMessageBox.RejectRole)
+            box.setDefaultButton(yes)
+            box.exec()
+            allow_locked = box.clickedButton() is yes
+            if not allow_locked:
+                rows = [r for r in rows if r not in locked]
         run_id = rm.new_run_id()
         taken, done, errors = set(), 0, []
         for row in rows:
             it = self.items[row]
             try:
-                pairs = rm.rename_group(it["members"], it["stem"], run_id, taken)
+                pairs = rm.rename_group(it["members"], it["stem"], run_id, taken, allow_locked=allow_locked)
             except OSError as e:
                 errors.append(f"{it['primary'].name}: {e}")
                 continue
@@ -432,6 +449,7 @@ class Window(QMainWindow):
             it["primary"] = mapping.get(it["primary"], it["primary"])
             it["stem"] = it["primary"].stem
             it["state"] = "renamed"
+            it["locked"] = bool(rm.locked_members(it["members"]))
             self.touched_folders.add(it["primary"].parent)
             self.set_checked(row, False)
             self.refresh_row(row)

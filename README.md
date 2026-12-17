@@ -46,6 +46,7 @@ Options:
 | `-r`, `--recursive` | Include subfolders |
 | `--words 2-4` | Description length (default `3-6`) |
 | `-m MODEL` | Use a different Ollama vision model, e.g. `qwen2.5vl:7b` |
+| `--unlock` | Also rename files locked in Finder (they stay locked) |
 | `--undo` | Reverse the last run (uses `.rename-media-log.jsonl` in the folder) |
 
 Environment variables: `RENAME_MEDIA_MODEL` (default model), `OLLAMA_HOST` (if Ollama runs elsewhere).
@@ -57,4 +58,4 @@ Environment variables: `RENAME_MEDIA_MODEL` (default model), `OLLAMA_HOST` (if O
 - **Video:** MP4, MOV, MKV, AVI, WMV, MTS/M2TS, MPG, WebM, ... (3 frames sampled across the clip)
 - Anything Pillow can't open gets one more try through ffmpeg.
 
-Files that belong together are renamed together: Live Photos (`IMG_1234.HEIC` + `IMG_1234.MOV`), RAW+JPEG pairs, and sidecars (`.xmp`, `.aae`, ...). Duplicate descriptions get `-2`, `-3`, ... so nothing is overwritten.
+Files that belong together are renamed together: Live Photos (`IMG_1234.HEIC` + `IMG_1234.MOV`), RAW+JPEG pairs, and sidecars (`.xmp`, `.aae`, ...). Files locked in Finder are flagged with 🔒; the window asks before renaming them (they stay locked). Duplicate descriptions get `-2`, `-3`, ... so nothing is overwritten.

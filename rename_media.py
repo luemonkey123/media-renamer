@@ -29,6 +29,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -340,15 +341,55 @@ def new_run_id():
     return datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
-def rename_group(members, stem, run_id, taken):
-    """Rename every file in a group to `stem` (made unique), log it for undo. Returns [(old, new)]."""
+# "Locked" in Finder (Get Info) is the user-immutable flag. macOS/BSD only; elsewhere a no-op.
+_LOCK = getattr(stat, "UF_IMMUTABLE", 0) | getattr(stat, "UF_APPEND", 0)
+
+
+class LockedError(OSError):
+    def __init__(self, files):
+        super().__init__(f"locked in Finder: {', '.join(f.name for f in files)}")
+        self.files = files
+
+
+def is_locked(path):
+    try:
+        return bool(_LOCK and getattr(os.stat(path), "st_flags", 0) & _LOCK)
+    except OSError:
+        return False
+
+
+def locked_members(members):
+    return [m for m in members if is_locked(m)]
+
+
+def rename_keep_lock(src, dst):
+    """Rename even if the file is locked; it stays locked under its new name."""
+    flags = getattr(os.stat(src), "st_flags", 0) if _LOCK else 0
+    if not flags & _LOCK:
+        src.rename(dst)
+        return
+    os.chflags(src, flags & ~_LOCK)
+    try:
+        src.rename(dst)
+    finally:
+        os.chflags(dst if dst.exists() else src, flags)
+
+
+def rename_group(members, stem, run_id, taken, allow_locked=False):
+    """
+    Rename every file in a group to `stem` (made unique), log it for undo. Returns [(old, new)].
+    Locked files raise LockedError unless allow_locked, in which case they're renamed and stay locked.
+    """
+    locked = locked_members(members)
+    if locked and not allow_locked:
+        raise LockedError(locked)
     folder = members[0].parent
     new_stem = unique_stem(folder, stem, [m.suffix for m in members], taken)
     done = []
     for m in members:
         new = folder / (new_stem + m.suffix)
         taken.add(new)
-        m.rename(new)
+        rename_keep_lock(m, new)
         with open(folder / LOG_NAME, "a") as log:
             log.write(json.dumps({"run": run_id, "old": str(m), "new": str(new)}) + "\n")
         done.append((m, new))
@@ -378,7 +419,7 @@ def undo(folder, out=print):
     for e in reversed(to_undo):
         src, dst = Path(e["new"]), Path(e["old"])
         if src.exists() and not dst.exists():
-            src.rename(dst)
+            rename_keep_lock(src, dst)
             out(f"  {src.name}  ->  {dst.name}")
             done += 1
         else:
@@ -401,6 +442,8 @@ def main():
     ap.add_argument("-m", "--model", default=DEFAULT_MODEL, help=f"Ollama vision model (default {DEFAULT_MODEL})")
     ap.add_argument("--words", default="3-6", help="description length, e.g. 2-4 (default 3-6)")
     ap.add_argument("--undo", action="store_true", help="undo the last run in the given folder")
+    ap.add_argument("--unlock", action="store_true",
+                    help="also rename files that are locked in Finder (they stay locked)")
     args = ap.parse_args()
 
     if args.undo:
@@ -447,6 +490,10 @@ def main():
         if stem == primary.stem:
             print(f"{prefix} {primary.name}: already named, skipping")
             continue
+        locked = locked_members(members)
+        if locked and not args.unlock:
+            print(f"{prefix} {primary.name}: locked in Finder, skipping (add --unlock to rename it anyway)")
+            continue
         if args.dry_run:
             folder = primary.parent
             new_stem = unique_stem(folder, stem, [m.suffix for m in members], taken)
@@ -454,7 +501,7 @@ def main():
                 taken.add(folder / (new_stem + m.suffix))
                 print(f"{prefix} {m.name}  ->  {new_stem + m.suffix}")
         else:
-            for old, new in rename_group(members, stem, run_id, taken):
+            for old, new in rename_group(members, stem, run_id, taken, allow_locked=args.unlock):
                 print(f"{prefix} {old.name}  ->  {new.name}")
         renamed += 1
 
