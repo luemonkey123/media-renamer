@@ -240,7 +240,14 @@ def make_app_shortcut():
         app = DIR / "Media Renamer.app"
         (app / "Contents/MacOS").mkdir(parents=True, exist_ok=True)
         exe = app / "Contents/MacOS/Media Renamer"
-        exe.write_text(f'#!/bin/sh\nexec "{DIR}/.venv/bin/python" "{DIR}/gui.py" "$@"\n')
+        # log output and show an alert on failure: apps opened from Finder have nowhere to print errors
+        exe.write_text(
+            f'#!/bin/sh\nDIR="{DIR}"\n'
+            '"$DIR/.venv/bin/python" "$DIR/gui.py" "$@" > "$DIR/gui.log" 2>&1\n'
+            'if [ $? -ne 0 ]; then\n'
+            '  osascript -e \'display alert "Media Renamer couldn’t start" '
+            'message "The error is saved in gui.log in the media-renamer folder."\'\n'
+            'fi\n')
         exe.chmod(0o755)
         (app / "Contents/Resources").mkdir(exist_ok=True)
         shutil.copy(DIR / "assets/icon.icns", app / "Contents/Resources/AppIcon.icns")
