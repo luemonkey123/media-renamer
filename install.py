@@ -189,8 +189,15 @@ def install_ffmpeg():
 
 # --------------------------------------------------------------------------- python env
 
+# On macOS the app's runtime lives outside ~/Documents: macOS blocks apps opened from Finder
+# from reading Documents, so Python couldn't even load its own environment from this folder.
+APP_HOME = Path.home() / "Library/Application Support/Media Renamer"
+VENV = APP_HOME / ".venv" if MAC else DIR / ".venv"
+APP_FILES = ["rename_media.py", "gui.py", "assets"]
+
+
 def venv_python():
-    return DIR / ".venv" / ("Scripts/python.exe" if WIN else "bin/python")
+    return VENV / ("Scripts/python.exe" if WIN else "bin/python")
 
 
 MAC_PYTHON = "3.13"  # well supported by PySide6
@@ -224,7 +231,8 @@ def setup_venv_mac():
     if not uv:
         print("    (uv not available; using the regular Python. The window app may not get folder access.)")
         return None
-    venv = DIR / ".venv"
+    venv = VENV
+    venv.parent.mkdir(parents=True, exist_ok=True)
     if venv.exists() and not is_standalone_venv(venv):
         print("    rebuilding the environment with a standalone Python")
         shutil.rmtree(venv)
@@ -232,6 +240,10 @@ def setup_venv_mac():
         r = run([uv, "venv", "--python", MAC_PYTHON, "--managed-python", venv], check=False)
         if r.returncode != 0:  # older uv
             run([uv, "venv", "--python", MAC_PYTHON, "--python-preference", "only-managed", venv])
+    old = DIR / ".venv"   # environment from earlier versions, no longer used on macOS
+    if old.exists():
+        print(f"    removing the old environment in {old}")
+        shutil.rmtree(old, ignore_errors=True)
     return [uv, "pip", "install", "--quiet", "--python", venv_python()]
 
 
@@ -240,12 +252,12 @@ def setup_venv():
     pip = setup_venv_mac() if MAC else None
     if pip is None:
         if not venv_python().exists():
-            r = run([sys.executable, "-m", "venv", DIR / ".venv"], check=False)
+            r = run([sys.executable, "-m", "venv", VENV], check=False)
             if r.returncode != 0 and LINUX:
                 # Debian/Ubuntu ship venv separately
-                shutil.rmtree(DIR / ".venv", ignore_errors=True)
+                shutil.rmtree(VENV, ignore_errors=True)
                 linux_install("python3-venv")
-                run([sys.executable, "-m", "venv", DIR / ".venv"])
+                run([sys.executable, "-m", "venv", VENV])
             elif r.returncode != 0:
                 sys.exit("    Couldn't create a Python environment.")
         py = venv_python()
@@ -263,7 +275,7 @@ def setup_venv():
 def make_launchers():
     sh = DIR / "rename-media"
     sh.write_text('#!/bin/sh\nDIR="$(cd "$(dirname "$0")" && pwd)"\n'
-                  'exec "$DIR/.venv/bin/python" "$DIR/rename_media.py" "$@"\n')
+                  f'exec "{venv_python()}" "$DIR/rename_media.py" "$@"\n')
     if not WIN:
         sh.chmod(0o755)
     with open(DIR / "rename-media.cmd", "w", newline="") as f:  # exact \r\n on every OS
@@ -271,11 +283,26 @@ def make_launchers():
     # window app
     gui = DIR / "rename-media-gui"
     gui.write_text('#!/bin/sh\nDIR="$(cd "$(dirname "$0")" && pwd)"\n'
-                   'exec "$DIR/.venv/bin/python" "$DIR/gui.py" "$@"\n')
+                   f'exec "{venv_python()}" "$DIR/gui.py" "$@"\n')
     if not WIN:
         gui.chmod(0o755)
     with open(DIR / "rename-media-gui.cmd", "w", newline="") as f:
         f.write('@echo off\r\nstart "" "%~dp0.venv\\Scripts\\pythonw.exe" "%~dp0gui.py" %*\r\n')
+
+
+def sync_app_files():
+    """macOS: copy the program into ~/Library/Application Support/Media Renamer for the app to run."""
+    if not MAC:
+        return
+    step("Copying the app's files to " + str(APP_HOME))
+    APP_HOME.mkdir(parents=True, exist_ok=True)
+    for name in APP_FILES:
+        src, dst = DIR / name, APP_HOME / name
+        if src.is_dir():
+            shutil.copytree(src, dst, dirs_exist_ok=True)
+        else:
+            shutil.copy2(src, dst)
+    print("    (run install.py again after changing the code, to update the app)")
 
 
 def make_app_shortcut():
@@ -286,12 +313,14 @@ def make_app_shortcut():
         (app / "Contents/MacOS").mkdir(parents=True, exist_ok=True)
         exe = app / "Contents/MacOS/Media Renamer"
         # log output and show an alert on failure: apps opened from Finder have nowhere to print errors
+        log = Path.home() / "Library/Logs/Media Renamer.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
         exe.write_text(
-            f'#!/bin/sh\nDIR="{DIR}"\n'
-            '"$DIR/.venv/bin/python" "$DIR/gui.py" "$@" > "$DIR/gui.log" 2>&1\n'
+            f'#!/bin/sh\nHOME_DIR="{APP_HOME}"\nLOG="{log}"\n'
+            f'"{venv_python()}" "$HOME_DIR/gui.py" "$@" > "$LOG" 2>&1\n'
             'if [ $? -ne 0 ]; then\n'
             '  osascript -e \'display alert "Media Renamer couldn’t start" '
-            'message "The error is saved in gui.log in the media-renamer folder."\'\n'
+            'message "The error is saved in ~/Library/Logs/Media Renamer.log"\'\n'
             'fi\n')
         exe.chmod(0o755)
         (app / "Contents/Resources").mkdir(exist_ok=True)
@@ -370,6 +399,7 @@ def main():
     pull_model(ollama)
     install_ffmpeg()
     setup_venv()
+    sync_app_files()
     make_launchers()
     add_command()
     make_app_shortcut()

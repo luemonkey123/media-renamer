@@ -16,6 +16,8 @@ python3 install.py      # macOS / Linux
 python install.py       # Windows
 ```
 
+On macOS the app's own files and Python environment go in `~/Library/Application Support/Media Renamer` (macOS won't let apps opened from Finder load code from Documents), so run the installer again after changing the code.
+
 The installer sets up Ollama, ffmpeg, the vision model (`gemma3:4b`, ~3 GB), a private Python environment, the Media Renamer window app, and `rename-media` / `rename-media-gui` commands. It's safe to run again.
 
 ## Window app
