@@ -490,6 +490,9 @@ class Window(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Media Renamer")
+    icon = Path(__file__).resolve().parent / "assets" / "icon.png"
+    if icon.exists():
+        app.setWindowIcon(QIcon(str(icon)))  # also the Dock icon on macOS
     w = Window()
     w.show()
     if len(sys.argv) > 1:

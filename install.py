@@ -242,6 +242,8 @@ def make_app_shortcut():
         exe = app / "Contents/MacOS/Media Renamer"
         exe.write_text(f'#!/bin/sh\nexec "{DIR}/.venv/bin/python" "{DIR}/gui.py" "$@"\n')
         exe.chmod(0o755)
+        (app / "Contents/Resources").mkdir(exist_ok=True)
+        shutil.copy(DIR / "assets/icon.icns", app / "Contents/Resources/AppIcon.icns")
         (app / "Contents/Info.plist").write_text(
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
@@ -252,8 +254,10 @@ def make_app_shortcut():
             '  <key>CFBundleExecutable</key><string>Media Renamer</string>\n'
             '  <key>CFBundlePackageType</key><string>APPL</string>\n'
             '  <key>CFBundleVersion</key><string>1.0</string>\n'
+            '  <key>CFBundleIconFile</key><string>AppIcon</string>\n'
             '  <key>NSHighResolutionCapable</key><true/>\n'
             '</dict></plist>\n')
+        run(["touch", app], check=False)  # make Finder pick up the new icon
         print(f"    {app}  (drag it to Applications or the Dock if you like)")
     elif LINUX:
         apps = Path.home() / ".local/share/applications"
@@ -261,7 +265,7 @@ def make_app_shortcut():
         (apps / "media-renamer.desktop").write_text(
             "[Desktop Entry]\nType=Application\nName=Media Renamer\n"
             "Comment=Rename photos and videos by what's in them\n"
-            f'Exec="{DIR}/rename-media-gui" %F\nIcon=image-x-generic\nTerminal=false\n'
+            f'Exec="{DIR}/rename-media-gui" %F\nIcon={DIR}/assets/icon.png\nTerminal=false\n'
             "Categories=Graphics;Utility;\n")
         print("    added 'Media Renamer' to your applications menu")
     elif WIN:
@@ -271,7 +275,8 @@ def make_app_shortcut():
         script = str(DIR / "gui.py").replace("'", "''")
         ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut('" + lnk + "'); "
               f"$s.TargetPath='{target}'; $s.Arguments='\"{script}\"'; "
-              f"$s.WorkingDirectory='{str(DIR)}'; $s.Save()")
+              f"$s.WorkingDirectory='{str(DIR)}'; "
+              f"$s.IconLocation='{str(DIR / 'assets/icon.ico')}'; $s.Save()")
         run(["powershell", "-NoProfile", "-Command", ps], check=False)
         print("    added 'Media Renamer' to the Start Menu")
 
