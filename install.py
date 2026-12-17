@@ -264,6 +264,10 @@ def make_app_shortcut():
             '  <key>CFBundleIconFile</key><string>AppIcon</string>\n'
             '  <key>NSHighResolutionCapable</key><true/>\n'
             '</dict></plist>\n')
+        # ad-hoc sign it: unsigned apps get silently refused access to ~/Documents, ~/Pictures etc.
+        run(["codesign", "--force", "--deep", "--sign", "-", app], check=False)
+        # forget any earlier refusal so macOS asks again on first launch
+        run(["tccutil", "reset", "All", "local.media-renamer"], check=False, capture_output=True)
         run(["touch", app], check=False)  # make Finder pick up the new icon
         print(f"    {app}  (drag it to Applications or the Dock if you like)")
     elif LINUX:
