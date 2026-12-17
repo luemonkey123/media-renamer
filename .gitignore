@@ -1,0 +1,9 @@
+# created by install.py
+.venv/
+rename-media
+rename-media.cmd
+
+__pycache__/
+*.pyc
+.DS_Store
+.rename-media-log.jsonl
