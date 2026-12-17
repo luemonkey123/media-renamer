@@ -193,23 +193,68 @@ def venv_python():
     return DIR / ".venv" / ("Scripts/python.exe" if WIN else "bin/python")
 
 
+MAC_PYTHON = "3.13"  # well supported by PySide6
+
+
+def find_uv():
+    cands = [shutil.which("uv"), Path.home() / ".local/bin/uv", Path.home() / ".cargo/bin/uv"]
+    brew = find_brew()
+    if brew:
+        cands.append(Path(brew).parent / "uv")
+    return first_existing(cands)
+
+
+def is_standalone_venv(venv):
+    """True if the venv uses a uv-managed standalone Python (not a framework build)."""
+    cfg = venv / "pyvenv.cfg"
+    return cfg.exists() and "/uv/python/" in cfg.read_text()
+
+
+def setup_venv_mac():
+    """
+    On macOS, Homebrew/python.org Python relaunches itself as a separate 'Python' app.
+    macOS privacy rules then treat it as a different app from Media Renamer, so it gets
+    refused access to ~/Documents, ~/Pictures etc. A standalone Python (from uv) runs as
+    part of whatever launched it, so it shares Media Renamer's permissions.
+    Returns the pip command to use, or None to fall back to the normal setup.
+    """
+    uv = find_uv()
+    if not uv and brew_install("uv"):
+        uv = find_uv()
+    if not uv:
+        print("    (uv not available; using the regular Python. The window app may not get folder access.)")
+        return None
+    venv = DIR / ".venv"
+    if venv.exists() and not is_standalone_venv(venv):
+        print("    rebuilding the environment with a standalone Python")
+        shutil.rmtree(venv)
+    if not venv_python().exists():
+        r = run([uv, "venv", "--python", MAC_PYTHON, "--managed-python", venv], check=False)
+        if r.returncode != 0:  # older uv
+            run([uv, "venv", "--python", MAC_PYTHON, "--python-preference", "only-managed", venv])
+    return [uv, "pip", "install", "--quiet", "--python", venv_python()]
+
+
 def setup_venv():
     step("Python environment")
-    if not venv_python().exists():
-        r = run([sys.executable, "-m", "venv", DIR / ".venv"], check=False)
-        if r.returncode != 0 and LINUX:
-            # Debian/Ubuntu ship venv separately
-            shutil.rmtree(DIR / ".venv", ignore_errors=True)
-            linux_install("python3-venv")
-            run([sys.executable, "-m", "venv", DIR / ".venv"])
-        elif r.returncode != 0:
-            sys.exit("    Couldn't create a Python environment.")
-    py = venv_python()
-    run([py, "-m", "pip", "install", "-q", "--upgrade", "pip"])
-    run([py, "-m", "pip", "install", "-q", "--upgrade", "pillow", "pillow-heif", "rawpy"])
-    if run([py, "-m", "pip", "install", "-q", "pillow-jxl-plugin"], check=False).returncode != 0:
+    pip = setup_venv_mac() if MAC else None
+    if pip is None:
+        if not venv_python().exists():
+            r = run([sys.executable, "-m", "venv", DIR / ".venv"], check=False)
+            if r.returncode != 0 and LINUX:
+                # Debian/Ubuntu ship venv separately
+                shutil.rmtree(DIR / ".venv", ignore_errors=True)
+                linux_install("python3-venv")
+                run([sys.executable, "-m", "venv", DIR / ".venv"])
+            elif r.returncode != 0:
+                sys.exit("    Couldn't create a Python environment.")
+        py = venv_python()
+        run([py, "-m", "pip", "install", "-q", "--upgrade", "pip"])
+        pip = [py, "-m", "pip", "install", "-q"]
+    run(pip + ["--upgrade", "pillow", "pillow-heif", "rawpy"])
+    if run(pip + ["pillow-jxl-plugin"], check=False).returncode != 0:
         print("    (JPEG XL support skipped; everything else works)")
-    if run([py, "-m", "pip", "install", "-q", "--upgrade", "PySide6"], check=False).returncode != 0:
+    if run(pip + ["--upgrade", "PySide6"], check=False).returncode != 0:
         print("    (window app skipped: PySide6 isn't available here; the rename-media command still works)")
 
 
