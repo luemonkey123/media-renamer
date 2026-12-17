@@ -209,6 +209,8 @@ def setup_venv():
     run([py, "-m", "pip", "install", "-q", "--upgrade", "pillow", "pillow-heif", "rawpy"])
     if run([py, "-m", "pip", "install", "-q", "pillow-jxl-plugin"], check=False).returncode != 0:
         print("    (JPEG XL support skipped; everything else works)")
+    if run([py, "-m", "pip", "install", "-q", "--upgrade", "PySide6"], check=False).returncode != 0:
+        print("    (window app skipped: PySide6 isn't available here; the rename-media command still works)")
 
 
 # --------------------------------------------------------------------------- command
@@ -221,6 +223,57 @@ def make_launchers():
         sh.chmod(0o755)
     with open(DIR / "rename-media.cmd", "w", newline="") as f:  # exact \r\n on every OS
         f.write('@echo off\r\n"%~dp0.venv\\Scripts\\python.exe" "%~dp0rename_media.py" %*\r\n')
+    # window app
+    gui = DIR / "rename-media-gui"
+    gui.write_text('#!/bin/sh\nDIR="$(cd "$(dirname "$0")" && pwd)"\n'
+                   'exec "$DIR/.venv/bin/python" "$DIR/gui.py" "$@"\n')
+    if not WIN:
+        gui.chmod(0o755)
+    with open(DIR / "rename-media-gui.cmd", "w", newline="") as f:
+        f.write('@echo off\r\nstart "" "%~dp0.venv\\Scripts\\pythonw.exe" "%~dp0gui.py" %*\r\n')
+
+
+def make_app_shortcut():
+    """Something to double-click: a .app on Mac, a menu entry on Linux, a Start Menu shortcut on Windows."""
+    step("Adding the Media Renamer app")
+    if MAC:
+        app = DIR / "Media Renamer.app"
+        (app / "Contents/MacOS").mkdir(parents=True, exist_ok=True)
+        exe = app / "Contents/MacOS/Media Renamer"
+        exe.write_text(f'#!/bin/sh\nexec "{DIR}/.venv/bin/python" "{DIR}/gui.py" "$@"\n')
+        exe.chmod(0o755)
+        (app / "Contents/Info.plist").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+            '<plist version="1.0"><dict>\n'
+            '  <key>CFBundleName</key><string>Media Renamer</string>\n'
+            '  <key>CFBundleDisplayName</key><string>Media Renamer</string>\n'
+            '  <key>CFBundleIdentifier</key><string>local.media-renamer</string>\n'
+            '  <key>CFBundleExecutable</key><string>Media Renamer</string>\n'
+            '  <key>CFBundlePackageType</key><string>APPL</string>\n'
+            '  <key>CFBundleVersion</key><string>1.0</string>\n'
+            '  <key>NSHighResolutionCapable</key><true/>\n'
+            '</dict></plist>\n')
+        print(f"    {app}  (drag it to Applications or the Dock if you like)")
+    elif LINUX:
+        apps = Path.home() / ".local/share/applications"
+        apps.mkdir(parents=True, exist_ok=True)
+        (apps / "media-renamer.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=Media Renamer\n"
+            "Comment=Rename photos and videos by what's in them\n"
+            f'Exec="{DIR}/rename-media-gui" %F\nIcon=image-x-generic\nTerminal=false\n'
+            "Categories=Graphics;Utility;\n")
+        print("    added 'Media Renamer' to your applications menu")
+    elif WIN:
+        programs = Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs"
+        lnk = str(programs / "Media Renamer.lnk").replace("'", "''")
+        target = str(DIR / ".venv/Scripts/pythonw.exe").replace("'", "''")
+        script = str(DIR / "gui.py").replace("'", "''")
+        ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut('" + lnk + "'); "
+              f"$s.TargetPath='{target}'; $s.Arguments='\"{script}\"'; "
+              f"$s.WorkingDirectory='{str(DIR)}'; $s.Save()")
+        run(["powershell", "-NoProfile", "-Command", ps], check=False)
+        print("    added 'Media Renamer' to the Start Menu")
 
 
 def add_command():
@@ -237,15 +290,16 @@ def add_command():
     rc = {"zsh": home / ".zshrc",
           "bash": home / (".bash_profile" if MAC else ".bashrc"),
           "fish": home / ".config/fish/config.fish"}.get(shell, home / ".profile")
-    line = f"alias rename-media='{DIR}/rename-media'"
-    existing = rc.read_text() if rc.exists() else ""
-    if line in existing:
-        print(f"    already in {rc}")
-        return
     rc.parent.mkdir(parents=True, exist_ok=True)
-    with open(rc, "a") as f:
-        f.write(("\n" if existing and not existing.endswith("\n") else "") + line + "\n")
-    print(f"    added to {rc}")
+    for name in ("rename-media", "rename-media-gui"):
+        line = f"alias {name}='{DIR}/{name}'"
+        existing = rc.read_text() if rc.exists() else ""
+        if line in existing:
+            print(f"    {name}: already in {rc}")
+            continue
+        with open(rc, "a") as f:
+            f.write(("\n" if existing and not existing.endswith("\n") else "") + line + "\n")
+        print(f"    {name}: added to {rc}")
 
 
 def main():
@@ -257,8 +311,10 @@ def main():
     setup_venv()
     make_launchers()
     add_command()
-    print("\nAll set. Open a NEW terminal window, then try:")
-    print("    rename-media <folder> --dry-run")
+    make_app_shortcut()
+    print("\nAll set. Open the Media Renamer app, or in a NEW terminal window try:")
+    print("    rename-media-gui                 (the window)")
+    print("    rename-media <folder> --dry-run  (command line)")
 
 
 if __name__ == "__main__":

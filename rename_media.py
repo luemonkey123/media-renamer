@@ -250,19 +250,32 @@ def ollama(path, payload=None, timeout=300):
         return json.loads(r.read())
 
 
-def check_ollama(model):
+def list_models():
+    """Names of models downloaded in Ollama. Raises RuntimeError if Ollama isn't running."""
     try:
         tags = ollama("/api/tags", timeout=5)
     except (urllib.error.URLError, OSError):
-        die(f"can't reach Ollama at {OLLAMA_URL}. Is it installed and running? (https://ollama.com)")
-    names = {m["name"] for m in tags.get("models", [])}
+        raise RuntimeError(f"can't reach Ollama at {OLLAMA_URL}. Is it installed and running? (https://ollama.com)")
+    return sorted(m["name"] for m in tags.get("models", []))
+
+
+def check_ollama(model):
+    names = set(list_models())
     if model not in names and f"{model}:latest" not in names:
-        die(f"model '{model}' isn't downloaded. Run:  ollama pull {model}")
+        raise RuntimeError(f"model '{model}' isn't downloaded. Run:  ollama pull {model}")
 
 
-def describe(path, model, lo, hi):
+def load_images(path):
+    """The JPEG(s) the model will look at, base64: one for a photo, 3 frames for a video."""
+    if path.suffix.lower() in VIDEO_EXTS:
+        return video_frames_b64(path)
+    return [image_to_b64(path)]
+
+
+def describe(path, model, lo, hi, images=None):
     is_video = path.suffix.lower() in VIDEO_EXTS
-    images = video_frames_b64(path) if is_video else [image_to_b64(path)]
+    if images is None:
+        images = load_images(path)
     kind = "video (these are frames from it)" if is_video else "photo"
     resp = ollama("/api/chat", {
         "model": model,
@@ -323,16 +336,41 @@ def unique_stem(folder, stem, exts, taken):
         n += 1
 
 
+def new_run_id():
+    return datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
+def rename_group(members, stem, run_id, taken):
+    """Rename every file in a group to `stem` (made unique), log it for undo. Returns [(old, new)]."""
+    folder = members[0].parent
+    new_stem = unique_stem(folder, stem, [m.suffix for m in members], taken)
+    done = []
+    for m in members:
+        new = folder / (new_stem + m.suffix)
+        taken.add(new)
+        m.rename(new)
+        with open(folder / LOG_NAME, "a") as log:
+            log.write(json.dumps({"run": run_id, "old": str(m), "new": str(new)}) + "\n")
+        done.append((m, new))
+    return done
+
+
 # --------------------------------------------------------------------------- undo
 
-def undo(folder):
+def has_undo(folder):
+    return (Path(folder).expanduser() / LOG_NAME).exists()
+
+
+def undo(folder, out=print):
+    """Undo the last run in `folder`. Returns how many files were restored."""
     folder = Path(folder).expanduser()
     log = folder / LOG_NAME
     if not log.exists():
-        die(f"no undo log in {folder}")
+        raise RuntimeError(f"nothing to undo in {folder}")
     entries = [json.loads(l) for l in log.read_text().splitlines() if l.strip()]
     if not entries:
-        die("undo log is empty")
+        log.unlink()
+        raise RuntimeError("nothing to undo")
     last_run = entries[-1]["run"]
     to_undo = [e for e in entries if e["run"] == last_run]
     keep = [e for e in entries if e["run"] != last_run]
@@ -341,14 +379,16 @@ def undo(folder):
         src, dst = Path(e["new"]), Path(e["old"])
         if src.exists() and not dst.exists():
             src.rename(dst)
-            print(f"  {src.name}  ->  {dst.name}")
+            out(f"  {src.name}  ->  {dst.name}")
             done += 1
         else:
-            print(f"  can't restore {src.name} (missing, or {dst.name} already exists)")
-    log.write_text("".join(json.dumps(e) + "\n" for e in keep))
-    if not keep:
+            out(f"  can't restore {src.name} (missing, or {dst.name} already exists)")
+    if keep:
+        log.write_text("".join(json.dumps(e) + "\n" for e in keep))
+    else:
         log.unlink()
-    print(f"Undid {done} rename(s) from run {last_run}.")
+    out(f"Undid {done} rename(s) from run {last_run}.")
+    return done
 
 
 # --------------------------------------------------------------------------- main
@@ -365,7 +405,10 @@ def main():
 
     if args.undo:
         for p in args.paths:
-            undo(p)
+            try:
+                undo(p)
+            except RuntimeError as e:
+                die(str(e))
         return
 
     try:
@@ -381,9 +424,12 @@ def main():
     groups = group_files(collect(args.paths, args.recursive))
     if not groups:
         die("no photos or videos found")
-    check_ollama(args.model)
+    try:
+        check_ollama(args.model)
+    except RuntimeError as e:
+        die(str(e))
 
-    run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
+    run_id = new_run_id()
     taken = set()
     renamed = failed = 0
     start = time.time()
@@ -398,21 +444,18 @@ def main():
             failed += 1
             continue
 
-        folder = primary.parent
-        exts = [m.suffix for m in members]
         if stem == primary.stem:
             print(f"{prefix} {primary.name}: already named, skipping")
             continue
-        # members already occupying names are freed by the rename itself
-        new_stem = unique_stem(folder, stem, exts, taken)
-        for m in members:
-            new = folder / (new_stem + m.suffix)
-            taken.add(new)
-            print(f"{prefix} {m.name}  ->  {new.name}")
-            if not args.dry_run:
-                m.rename(new)
-                with open(folder / LOG_NAME, "a") as log:
-                    log.write(json.dumps({"run": run_id, "old": str(m), "new": str(new)}) + "\n")
+        if args.dry_run:
+            folder = primary.parent
+            new_stem = unique_stem(folder, stem, [m.suffix for m in members], taken)
+            for m in members:
+                taken.add(folder / (new_stem + m.suffix))
+                print(f"{prefix} {m.name}  ->  {new_stem + m.suffix}")
+        else:
+            for old, new in rename_group(members, stem, run_id, taken):
+                print(f"{prefix} {old.name}  ->  {new.name}")
         renamed += 1
 
     took = time.time() - start

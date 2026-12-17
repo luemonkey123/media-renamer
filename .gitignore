@@ -7,3 +7,6 @@ __pycache__/
 *.pyc
 .DS_Store
 .rename-media-log.jsonl
+rename-media-gui
+rename-media-gui.cmd
+Media Renamer.app/

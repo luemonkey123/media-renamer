@@ -16,9 +16,18 @@ python3 install.py      # macOS / Linux
 python install.py       # Windows
 ```
 
-The installer sets up Ollama, ffmpeg, the vision model (`gemma3:4b`, ~3 GB), a private Python environment, and a `rename-media` command. It's safe to run again.
+The installer sets up Ollama, ffmpeg, the vision model (`gemma3:4b`, ~3 GB), a private Python environment, the Media Renamer window app, and `rename-media` / `rename-media-gui` commands. It's safe to run again.
 
-## Usage
+## Window app
+
+Open **Media Renamer** (the installer puts `Media Renamer.app` in this folder on a Mac, a menu entry on Linux, and a Start Menu shortcut on Windows), or run `rename-media-gui`.
+
+1. Drop a folder (or some files) on the window, or click **Choose Folder…**
+2. It describes each item with the local model; click a row to see the preview and what the model said
+3. Double-click any new name to change it, untick anything you want to leave alone
+4. Click **Rename** — and **Undo Last Rename** if you change your mind
+
+## Command line
 
 ```
 rename-media ~/Pictures/trip --dry-run   # preview new names, change nothing
