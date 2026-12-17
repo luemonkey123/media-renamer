@@ -83,7 +83,7 @@ class Window(QMainWindow):
         self.pick_btn = QPushButton("Choose Folder…")
         self.pick_btn.clicked.connect(self.choose_folder)
         self.path_label = QLabel("No folder chosen")
-        self.path_label.setStyleSheet("color: palette(mid);")
+        self.path_label.setStyleSheet("color: palette(placeholder-text);")
         self.recursive = QCheckBox("Include subfolders")
         self.recursive.setChecked(self.settings.value("recursive", False, type=bool))
         self.recursive.toggled.connect(self.reload)
@@ -122,7 +122,7 @@ class Window(QMainWindow):
 
         hint = QLabel("Drop a folder or photos/videos here\n\nor click “Choose Folder…”")
         hint.setAlignment(Qt.AlignCenter)
-        hint.setStyleSheet("font-size: 18px; color: palette(mid); border: 2px dashed palette(mid);"
+        hint.setStyleSheet("font-size: 18px; color: palette(placeholder-text); border: 2px dashed palette(placeholder-text);"
                            "border-radius: 12px; margin: 30px;")
         self.stack = QStackedWidget()
         self.stack.addWidget(hint)
@@ -132,7 +132,7 @@ class Window(QMainWindow):
         self.preview = QLabel("Select a row to preview")
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setMinimumSize(280, 220)
-        self.preview.setStyleSheet("color: palette(mid);")
+        self.preview.setStyleSheet("color: palette(placeholder-text);")
         self.detail = QTextEdit()
         self.detail.setReadOnly(True)
         self.detail.setMaximumHeight(130)
@@ -214,6 +214,7 @@ class Window(QMainWindow):
         if self.busy():
             return
         self.sources = paths
+        self.path_label.setStyleSheet("")
         if len(paths) == 1 and paths[0].is_dir():
             self.settings.setValue("folder", str(paths[0]))
             self.path_label.setText(str(paths[0]))
